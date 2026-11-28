@@ -1,6 +1,6 @@
 import { requireAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { Badge, Card, Empty, PageHeader } from "@/components/ui";
+import { Badge, Card, Empty, Notice, PageHeader } from "@/components/ui";
 
 export const metadata = { title: "Security · Admin" };
 
@@ -16,12 +16,14 @@ export default async function SecurityPage() {
   await requireAdmin("/admin/security");
   const supabase = await createClient();
   const since = new Date(Date.now() - 24 * 3600_000).toISOString();
-  const [{ data: events }, { data: audit }, { data: recent }, { data: problems }] = await Promise.all([
+  const [{ data: events }, { data: audit }, { data: recent }, { data: problems }, { data: status }] = await Promise.all([
     supabase.from("security_events").select("id,at,type,user_id,detail").order("at", { ascending: false }).limit(100),
     supabase.from("audit_log").select("id,created_at,actor_id,action,entity_type,entity_id,details").order("created_at", { ascending: false }).limit(50),
     supabase.from("security_events").select("type").gte("at", since).limit(5000),
     supabase.rpc("payment_reconciliation"),
+    supabase.rpc("my_security_status"),
   ]);
+  const lockOff = (status as { require_staff_mfa?: boolean } | null)?.require_staff_mfa === false;
   const counts = new Map<string, number>();
   (recent ?? []).forEach((e) => counts.set(e.type, (counts.get(e.type) ?? 0) + 1));
   const ids = [...new Set([...(events ?? []).map((e) => e.user_id), ...(audit ?? []).map((a) => a.actor_id)].filter(Boolean) as string[])];
@@ -34,6 +36,9 @@ export default async function SecurityPage() {
   return (
     <>
       <PageHeader eyebrow="Operations" title="Security" subtitle="Sign-in activity, lockouts, payment checks and admin changes. Emails and IP addresses are stored only as hashes." />
+      {lockOff && (
+        <div className="mb-6"><Notice tone="error"><strong>The database two-step lock is OFF.</strong> A password-only staff session can still read and change data by calling the database directly. Once every faculty/admin has set up an authenticator, run <code>update public.security_settings set require_staff_mfa = true;</code> in the Supabase SQL editor. This is a launch blocker.</Notice></div>
+      )}
       <div className="mb-8 grid grid-cols-2 gap-3 sm:grid-cols-4">
         {stat("Sign-ins (24h)", "login.success")}
         {stat("Failed sign-ins (24h)", "login.failure", true)}

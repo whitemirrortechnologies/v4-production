@@ -20,8 +20,8 @@ export async function updateUser(f: FormData): Promise<Result> {
   if (error) return { error: dbMessage(error) };
   if (before && before.role !== role) {
     await logEvent("role.changed", { userId: id, detail: `${before.role} -> ${role} by ${me.id}` });
-    // Newly promoted staff may set up their authenticator for the next 3 days (the admin vouches for them).
-    if (role !== "student") await openEnrolInvite(id, 72, me.id, "role change");
+    // Newly promoted staff may set up their authenticator for the next 24 hours (the admin vouches for them).
+    if (role !== "student") await openEnrolInvite(id, 24, me.id, "role change");
   }
   refresh("/admin/users");
   return { ok: "User updated" };

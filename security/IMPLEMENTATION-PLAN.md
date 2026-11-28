@@ -38,18 +38,19 @@ Deploy, then `npm run security:check` against the live URL (all checks must pass
 
 ## Phase 3: staff two-step sign-in (about 5 min per person)
 
-Setup is **invite-gated**: nobody can attach an authenticator to a staff account unless an admin (or a recovery code) opened a setup window for it. For the very first admins there is nobody to invite them, so run this once in the SQL editor, right before you enrol (it opens a 24-hour window for every faculty/admin without an authenticator):
+Setup is **invite-gated**: nobody can attach an authenticator to a staff account unless an admin (or a recovery code) opened a setup window for it. For the very first admins there is nobody to invite them, so run this once in the SQL editor, right before you enrol (it opens an 8-hour window for every faculty/admin without an authenticator, so run it when they are ready to enrol *now*):
 
 ```sql
-select public.grant_staff_enrol_invites(24);
+select public.grant_staff_enrol_invites(8);
 ```
 
 1. Sign in as admin → you are sent to `/mfa` → **Set up authenticator app** → scan the QR code → enter the code.
 2. **Save the 10 recovery codes** shown next (password manager or print). They are shown once.
-3. Do the same for **at least two admins** (so a lost phone can be recovered) and every faculty account. Later, an admin opens setup for a new colleague with **Admin → Users → Allow authenticator setup**, and promoting someone to faculty/admin opens a 72-hour window automatically.
+3. Do the same for **at least two admins** (so a lost phone can be recovered) and every faculty account. Later, an admin opens setup for a new colleague with **Admin → Users → Allow authenticator setup** (8 h), and promoting someone to faculty/admin opens a 24-hour window automatically. Every enrolment alerts you and emails the account owner.
 4. Test in a private window: password alone must not reach `/admin`; a recovery code must work once and then fail.
-5. Only now, in the SQL editor: `update public.security_settings set require_staff_mfa = true;`
-   This adds the database-level lock: a staff session counts only if it passed the authenticator step **and** the authenticator is an approved one. Everything else is treated as a student by every table.
+5. In Supabase → Authentication → Hooks enable **MFA Verification Attempt** with `public.hook_mfa_verification_attempt` (plan permitting): it rejects unapproved authenticators and locks guessing after 10 wrong codes in 15 minutes, even when someone talks to the Auth API directly.
+6. Only now, in the SQL editor: `update public.security_settings set require_staff_mfa = true;`
+   **This is a launch blocker** (the admin Security page shows a red banner until you do it). It adds the database-level lock: a staff session counts only if it passed the authenticator step **and** every verified authenticator on the account is an approved one. Everything else is treated as a student by every table.
    (To undo in an emergency: set it back to `false`.)
 
 ## Phase 4: payments (Razorpay)

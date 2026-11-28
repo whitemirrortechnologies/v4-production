@@ -9,6 +9,7 @@ import { isSupabaseConfigured, env } from "@/lib/env";
 import { getExamInfo } from "@/lib/catalog";
 import { getViewer } from "@/lib/auth";
 import { signUp } from "../actions";
+import { safePath } from "@/security/redirect";
 
 export const metadata = { title: "Sign up" };
 
@@ -16,7 +17,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ n
   if (!isSupabaseConfigured) return <SetupNotice />;
   const { next, error } = await searchParams;
   const info = await getExamInfo().catch(() => null);
-  const safe = next && next.startsWith("/") && !next.startsWith("//") ? next : "/app";
+  const safe = safePath(next, "/app");
   if (await getViewer()) redirect(safe);
   return (
     <main className="grid min-h-dvh lg:grid-cols-2">

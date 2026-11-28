@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/supabase/admin";
-import { verifyWebhookSignature } from "@/security/payments";
+import { fetchRazorpayPayment, verifyWebhookSignature } from "@/security/payments";
+import { rateLimit } from "@/security/rate-limit";
 import { auditAction, logEvent } from "@/security/events";
 
 // Razorpay webhook: the backstop for payments the browser never reported, and the only way we hear about
@@ -10,7 +11,7 @@ import { auditAction, logEvent } from "@/security/events";
 //   secret  RAZORPAY_WEBHOOK_SECRET
 // Authentication is the HMAC signature (no cookies are involved, so there is nothing to forge cross-site).
 
-type Entity = { id?: string; order_id?: string; payment_id?: string; amount?: number; currency?: string; status?: string };
+type Entity = { id?: string; order_id?: string; payment_id?: string; amount?: number; currency?: string; status?: string; amount_refunded?: number };
 type Body = { event?: string; payload?: { payment?: { entity?: Entity }; refund?: { entity?: Entity }; dispute?: { entity?: Entity } } };
 
 const ok = () => NextResponse.json({ ok: true });
@@ -24,7 +25,8 @@ const retry = (why: string) => {
 export async function POST(req: Request) {
   const raw = await req.text();
   if (raw.length > 100_000 || !verifyWebhookSignature(raw, req.headers.get("x-razorpay-signature") ?? "")) {
-    await logEvent("payment.webhook_rejected");
+    // Anyone can post here: log (and alert) only a bounded number of rejections so junk cannot fill the log.
+    if (await rateLimit({ scope: "webhook-rejected", subject: "all", limit: 20, windowSec: 600, failClosed: true })) await logEvent("payment.webhook_rejected");
     return NextResponse.json({ error: "invalid signature" }, { status: 400 });
   }
   let body: Body;
@@ -55,13 +57,25 @@ export async function POST(req: Request) {
 
   // ---- money received ----
   if ((event === "payment.captured" || event === "order.paid") && pay?.id && pay.order_id) {
-    const { data: order, error: lookupError } = await service.from("orders").select("id,user_id,status,provider,amount_paise").eq("provider_order_id", pay.order_id).maybeSingle();
+    const { data: order, error: lookupError } = await service.from("orders").select("id,user_id,status,provider,amount_paise,provider_payment_id").eq("provider_order_id", pay.order_id).maybeSingle();
     if (lookupError) return retry(lookupError.message);
     // The charged amount must equal what the database computed for this order, in INR.
     if (!order || order.provider !== "razorpay" || pay.currency !== "INR" || pay.amount !== order.amount_paise) {
       await logEvent("payment.webhook_mismatch", { detail: `${pay.order_id} ${pay.id}`.slice(0, 280) });
       await record("mismatch", { orderId: order?.id, paymentId: pay.id, amount: pay.amount });
       return ok(); // retrying cannot fix a mismatch; a human must look (alerted above)
+    }
+    if ((pay.amount_refunded ?? 0) > 0 && order.status !== "paid") {
+      // Refunded before we ever enrolled the buyer: do not grant access.
+      await logEvent("payment.webhook_mismatch", { userId: order.user_id, detail: `${order.id} captured but already refunded` });
+      await record("mismatch", { orderId: order.id, paymentId: pay.id, amount: pay.amount, detail: "refunded before fulfilment" });
+      return ok();
+    }
+    if (order.status === "paid" && order.provider_payment_id && order.provider_payment_id !== pay.id) {
+      // A second, different payment on an order that is already paid: the buyer was charged twice.
+      await logEvent("payment.webhook_mismatch", { userId: order.user_id, detail: `${order.id} second payment ${pay.id}`.slice(0, 280) });
+      await record("mismatch", { orderId: order.id, paymentId: pay.id, amount: pay.amount, detail: "duplicate payment on a paid order" });
+      return ok();
     }
     if (order.status === "pending" || order.status === "failed") {
       // "failed" = we closed the order locally but the customer really paid (late payment): still enrol them.
@@ -88,6 +102,16 @@ export async function POST(req: Request) {
     const { data: order, error: lookupError } = await service.from("orders").select("id,user_id,status,amount_paise").eq("provider_payment_id", paymentId).maybeSingle();
     if (lookupError) return retry(lookupError.message);
     if (!order) {
+      // We may simply not have processed the capture yet (it failed once and Razorpay is retrying it). Ask Razorpay
+      // which gateway order this payment belongs to; if that order is ours, answer 500 so this refund is retried
+      // AFTER the capture lands (otherwise the buyer would end up enrolled on a refunded payment).
+      const gateway = await fetchRazorpayPayment(paymentId);
+      if (!gateway) return retry(`could not look up payment ${paymentId} at Razorpay`);
+      if (gateway.order_id) {
+        const { data: pending, error: pendingError } = await service.from("orders").select("id").eq("provider_order_id", gateway.order_id).maybeSingle();
+        if (pendingError) return retry(pendingError.message);
+        if (pending) return retry(`refund for ${paymentId} arrived before its capture was applied`);
+      }
       await logEvent("payment.webhook_mismatch", { detail: `refund for unknown payment ${paymentId}` });
       await record("mismatch", { paymentId, amount: refund.amount });
       return ok();

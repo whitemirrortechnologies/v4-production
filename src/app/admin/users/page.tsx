@@ -43,7 +43,7 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
             {u.role !== "student" && u.id !== me.id && (
               <ActionForm action={allowMfaSetup} className="mt-3 border-t border-line pt-3">
                 <input type="hidden" name="id" value={u.id} />
-                <Submit size="sm" variant="outline">Allow authenticator setup (24 h)</Submit>
+                <Submit size="sm" variant="outline">Allow authenticator setup (8 h)</Submit>
               </ActionForm>
             )}
             {u.role !== "student" && u.id !== me.id && (

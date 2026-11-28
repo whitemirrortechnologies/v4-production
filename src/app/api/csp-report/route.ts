@@ -6,8 +6,9 @@ import { logEvent } from "@/security/events";
 // small, strictly rate-limited per IP (fails closed), and records only short, cleaned fields.
 export async function POST(req: Request) {
   const done = new NextResponse(null, { status: 204 });
-  if (Number(req.headers.get("content-length") ?? 0) > 8_000) return done;
-  if (!(await ipRateLimit("csp-report", 20, 600, true)) || !(await rateLimit({ scope: "csp-report-all", subject: "all", limit: 600, windowSec: 600, failClosed: true }))) return done;
+  const length = Number(req.headers.get("content-length") ?? NaN);
+  if (!Number.isFinite(length) || length > 8_000) return done; // chunked or oversized bodies are ignored
+  if (!(await ipRateLimit("csp-report", 20, 600, true)) || !(await rateLimit({ scope: "csp-report-all", subject: "all", limit: 60, windowSec: 600, failClosed: true }))) return done;
   let r: Record<string, unknown> = {};
   try {
     const body = JSON.parse((await req.text()).slice(0, 8_000));

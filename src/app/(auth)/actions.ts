@@ -5,14 +5,14 @@ import { headers } from "next/headers";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { passwordProblem } from "@/security/password";
+import { safePath } from "@/security/redirect";
 import { clearRateLimit, ipRateLimit, rateLimit, TOO_MANY } from "@/security/rate-limit";
 import { logEvent } from "@/security/events";
 
 export type AuthState = { error?: string; message?: string } | null;
 
 /** Only allow same-site relative redirects. */
-const safeNext = (n: FormDataEntryValue | null) =>
-  typeof n === "string" && n.startsWith("/") && !n.startsWith("//") && !n.includes("\\") ? n : "/app";
+const safeNext = (n: FormDataEntryValue | null) => safePath(n, "/app");
 
 const email = z.string().trim().toLowerCase().max(254).pipe(z.email("Enter a valid email address"));
 /** Sign-in never judges length: Supabase decides (existing accounts may have shorter passwords). */

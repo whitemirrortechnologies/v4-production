@@ -11,7 +11,7 @@ import { clientIp } from "./ip";
 const CRITICAL_EVENTS = new Set([
   "mfa.rate_limited", "mfa.reset", "payment.bad_signature", "payment.webhook_rejected",
   "payment.webhook_mismatch", "payment.demo_blocked", "role.changed", "payment.dispute", "payment.partial_refund",
-  "payment.webhook_failed", "mfa.recovery_used", "mfa.unapproved_factor", "csp.violation_burst",
+  "payment.webhook_failed", "mfa.recovery_used", "mfa.unapproved_factor", "mfa.enrolled", "mfa.setup_allowed", "csp.violation_burst",
 ]);
 
 export async function logEvent(type: string, o: { userId?: string | null; email?: string; detail?: string } = {}): Promise<void> {

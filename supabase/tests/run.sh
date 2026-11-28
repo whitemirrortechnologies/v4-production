@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 DB=${V4_TEST_DB:-v4test}
 dropdb --if-exists "$DB"
 createdb "$DB"
-for r in anon authenticated service_role; do psql -q -X -d postgres -c "drop role if exists $r" >/dev/null 2>&1 || true; done
+for r in anon authenticated service_role supabase_auth_admin; do psql -q -X -d postgres -c "drop role if exists $r" >/dev/null 2>&1 || true; done
 run() { psql -q -X -v ON_ERROR_STOP=1 -d "$DB" -f "$1"; }
 run supabase/tests/supabase_shim.sql
 run supabase/migrations/20261111000000_init.sql 2>&1 | grep -v "pg_cron not set up" || true

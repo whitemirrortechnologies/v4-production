@@ -142,4 +142,80 @@ do $$ begin assert not public.is_staff(), 'an unverified factor never counts'; e
 reset role;
 update public.security_settings set require_staff_mfa = false;
 
+
+-- ---------- review fixes ----------
+-- a verified factor that was NOT approved poisons the account for the DB lock, even next to an approved one
+update auth.mfa_factors set status = 'verified' where id = 'bbbbbbbb-0000-0000-0000-00000000000f';
+update public.security_settings set require_staff_mfa = true;
+set role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000000f","aal":"aal2"}', false);
+do $$ begin assert public.is_staff(), 'baseline: approved factor + aal2 is staff'; end $$;
+reset role;
+insert into auth.mfa_factors (id, user_id, status) values ('cccccccc-0000-0000-0000-00000000000f', '00000000-0000-0000-0000-00000000000f', 'verified');
+set role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000000f","aal":"aal2"}', false);
+do $$ begin
+  assert not public.is_staff(), 'a stray verified factor (enrolled through the Auth API) blocks the account';
+  assert (public.my_mfa_state() ->> 'stray')::boolean, 'the app can see the stray factor';
+end $$;
+reset role;
+delete from auth.mfa_factors where id = 'cccccccc-0000-0000-0000-00000000000f';
+set role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000000f","aal":"aal2"}', false);
+do $$ begin assert public.is_staff(), 'removing the stray factor restores access'; end $$;
+reset role;
+update public.security_settings set require_staff_mfa = false;
+
+-- the Auth hook: unapproved factors and code guessing
+delete from public.mfa_enrol_invites;
+do $$ declare r jsonb; i int; begin
+  r := public.hook_mfa_verification_attempt('{"user_id":"00000000-0000-0000-0000-00000000000f","factor_id":"bbbbbbbb-0000-0000-0000-00000000000f","valid":true}');
+  assert r ->> 'decision' = 'continue', 'approved factor continues';
+  r := public.hook_mfa_verification_attempt('{"user_id":"00000000-0000-0000-0000-00000000000f","factor_id":"dddddddd-0000-0000-0000-00000000000f","valid":true}');
+  assert r ->> 'decision' = 'reject', 'unapproved factor is rejected without an invite';
+  insert into public.mfa_enrol_invites (user_id, expires_at) values ('00000000-0000-0000-0000-00000000000f', now() + interval '1 hour');
+  r := public.hook_mfa_verification_attempt('{"user_id":"00000000-0000-0000-0000-00000000000f","factor_id":"dddddddd-0000-0000-0000-00000000000f","valid":true}');
+  assert r ->> 'decision' = 'continue', 'unapproved factor is allowed while an invite is open (that is enrolment)';
+  delete from public.mfa_enrol_invites;
+  for i in 1..10 loop
+    perform public.hook_mfa_verification_attempt('{"user_id":"00000000-0000-0000-0000-00000000000a","factor_id":"aaaaaaaa-0000-0000-0000-00000000000a","valid":false}');
+  end loop;
+  r := public.hook_mfa_verification_attempt('{"user_id":"00000000-0000-0000-0000-00000000000a","factor_id":"aaaaaaaa-0000-0000-0000-00000000000a","valid":true}');
+  assert r ->> 'decision' = 'reject' and r ->> 'message' ilike '%Too many%', 'ten wrong codes lock the account for 15 minutes';
+end $$;
+set role authenticated; select public.t_as('00000000-0000-0000-0000-000000000005');
+select public.t_expect_error($q$select public.hook_mfa_verification_attempt('{}')$q$, 'permission denied');
+reset role;
+
+-- coupons cannot be raced or oversubscribed through unfinished orders
+insert into auth.users (id, email, raw_user_meta_data) values
+ ('00000000-0000-0000-0000-000000000008','s8@v4.test','{"full_name":"Student Eight"}'),
+ ('00000000-0000-0000-0000-000000000009','s9@v4.test','{"full_name":"Student Nine"}');
+insert into public.coupons (code, discount_type, discount_value, max_redemptions, max_per_user)
+values ('ONEUSE', 'percent', 10, 1, 1);
+set role authenticated; select public.t_as('00000000-0000-0000-0000-000000000008');
+select public.create_order(:'pid', 'ONEUSE', 'razorpay') ->> 'order_id' as cid \gset
+select public.t_expect_error(format('select public.create_order(%L, ''ONEUSE'', ''razorpay'')', :'pid'), 'already used this coupon');
+select public.t_as('00000000-0000-0000-0000-000000000009');
+select public.t_expect_error(format('select public.create_order(%L, ''ONEUSE'', ''razorpay'')', :'pid'), 'fully used');
+reset role;
+
+-- retention: noisy low-severity rows can be purged after 30 days, important ones cannot
+insert into public.security_events (type, at) values ('csp.violation', now() - interval '40 days'), ('mfa.reset', now() - interval '40 days');
+select public.t_expect_error($q$delete from public.security_events where type = 'mfa.reset'$q$, 'kept for 400 days');
+set role service_role;
+do $$ begin assert public.purge_low_severity_events() >= 1, 'old noise purged'; end $$;
+reset role;
+do $$ begin
+  assert not exists (select 1 from public.security_events where type = 'csp.violation' and at < now() - interval '30 days'), 'csp noise gone';
+  assert exists (select 1 from public.security_events where type = 'mfa.reset'), 'important rows stay';
+end $$;
+
+-- dashboard status is for admins only
+set role authenticated; select public.t_as('00000000-0000-0000-0000-00000000000a');
+do $$ begin assert (public.my_security_status() ->> 'require_staff_mfa')::boolean = false, 'admin sees the switch'; end $$;
+select public.t_as('00000000-0000-0000-0000-000000000005');
+do $$ begin assert public.my_security_status() is null, 'students see nothing'; end $$;
+reset role;
+
 \echo ALL SECURITY PART 2 CHECKS PASSED

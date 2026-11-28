@@ -80,6 +80,8 @@ for (const o of paidOrders) {
 if (fix) {
   const r = await rpc("fail_stale_orders", {});
   if (r.ok) say(`Closed ${await r.json()} stale unfinished order(s).`);
+  const purge = await rpc("purge_low_severity_events", {});
+  if (purge.ok) say(`Purged ${await purge.json()} old low-severity security log row(s).`);
 }
 say(`\nChecked ${open.length} open and ${paidOrders.length} paid Razorpay order(s). Needs attention: ${attention}. Repaired: ${repaired}.`);
 process.exit(attention > repaired ? 1 : 0);

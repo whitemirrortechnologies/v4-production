@@ -5,15 +5,14 @@ import { requireRole, requireViewer } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { cleanCode, TOTP_PATTERN } from "@/security/mfa";
+import { safePath } from "@/security/redirect";
 import { approvedFactorIds, clearUserFactors, getMfaState, openEnrolInvite } from "@/security/mfa-state";
 import { consumeRecoveryCode, issueRecoveryCodes, normalizeRecoveryCode } from "@/security/recovery";
 import { clearRateLimit, ipRateLimit, rateLimit } from "@/security/rate-limit";
 import { auditAction, logEvent } from "@/security/events";
+import { sendEmail } from "@/security/alerts";
 
-const safeNext = (v: FormDataEntryValue | null) => {
-  const n = typeof v === "string" ? v : "";
-  return n.startsWith("/") && !n.startsWith("//") && !n.includes("\\") ? n : "/admin";
-};
+const safeNext = (v: FormDataEntryValue | null) => safePath(v, "/admin");
 
 export type EnrolState = { error?: string; factorId?: string; qr?: string; secret?: string };
 export type MfaState = { error?: string; codes?: string[]; next?: string } | null;
@@ -52,7 +51,7 @@ export async function startEnrol(): Promise<EnrolState> {
 
 /** Verifies a 6-digit code for enrolment ("enrol") or sign-in ("login"), upgrading the session to aal2. */
 export async function verifyMfa(_: MfaState, form: FormData): Promise<MfaState> {
-  const { user } = await requireViewer("/mfa");
+  const { user, aal } = await requireViewer("/mfa");
   const factorId = String(form.get("factor_id") ?? "");
   const mode = form.get("mode") === "enrol" ? "enrol" : "login";
   const code = cleanCode(form.get("code"));
@@ -71,8 +70,11 @@ export async function verifyMfa(_: MfaState, form: FormData): Promise<MfaState> 
       await logEvent("mfa.unapproved_factor", { userId: user.id, detail: "sign-in attempted with an unapproved factor" });
       return { error: "This authenticator is not recognised. Ask an administrator to reset your two-step sign-in." };
     }
-  } else if (!state.invited && !state.approved) {
-    return { error: "An administrator must allow two-step setup for your account first." };
+  } else {
+    // Enrolling needs an open invite (first authenticator) or an already-verified aal2 session (adding another one).
+    // "approved" alone is NOT enough: a password-only session must never be able to add a second authenticator.
+    const allowed = (state.invited && !state.approved) || (state.approved && aal === "aal2");
+    if (!allowed) return { error: "An administrator must allow two-step setup for your account first." };
   }
 
   const supabase = await createClient();
@@ -99,6 +101,8 @@ export async function verifyMfa(_: MfaState, form: FormData): Promise<MfaState> 
       codes = [];
     }
     await logEvent("mfa.enrolled", { userId: user.id });
+    // Tell the account owner (best effort): if this was not them, they hear about it immediately.
+    if (user.email) void sendEmail(user.email, "A two-step sign-in authenticator was added to your account", `An authenticator app was just set up for your ${process.env.NEXT_PUBLIC_SITE_NAME ?? "V4"} account. If this was not you, contact an administrator immediately.`).catch(() => {});
     return { codes, next };
   }
   await logEvent("mfa.success", { userId: user.id });

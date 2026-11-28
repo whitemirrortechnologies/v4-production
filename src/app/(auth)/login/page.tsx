@@ -9,6 +9,7 @@ import { isSupabaseConfigured, env } from "@/lib/env";
 import { getExamInfo } from "@/lib/catalog";
 import { getViewer } from "@/lib/auth";
 import { signIn } from "../actions";
+import { safePath } from "@/security/redirect";
 
 export const metadata = { title: "Log in" };
 
@@ -16,7 +17,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ n
   if (!isSupabaseConfigured) return <SetupNotice />;
   const { next, error } = await searchParams;
   const info = await getExamInfo().catch(() => null);
-  const safe = next && next.startsWith("/") && !next.startsWith("//") ? next : "/app";
+  const safe = safePath(next, "/app");
   if (await getViewer()) redirect(safe);
   return (
     <main className="grid min-h-dvh lg:grid-cols-2">
@@ -36,6 +37,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ n
           <h1 className="h1" style={{ fontSize: "2.25rem" }}>Welcome back</h1>
           <p className="mb-8 mt-2 text-ink-3">Log in to continue your preparation.</p>
           {error === "blocked" && <div className="mb-4"><Notice tone="error">This account has been suspended.</Notice></div>}
+          {error === "security" && <div className="mb-4"><Notice tone="error">For your safety we signed you out everywhere because an unrecognised authenticator was found on your account. Sign in again; if this was not you, tell an administrator.</Notice></div>}
           {error === "link" && <div className="mb-4"><Notice tone="error">That link is invalid or has expired. Try again.</Notice></div>}
           <AuthForm mode="login" action={signIn} next={safe} />
           <Credit className="mt-12" />

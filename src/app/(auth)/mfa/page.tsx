@@ -6,7 +6,8 @@ import { Button, Notice } from "@/components/ui";
 import { requireViewer } from "@/lib/auth";
 import { env } from "@/lib/env";
 import { staffMfaRequired } from "@/security/mfa";
-import { approvedFactorIds, getMfaState } from "@/security/mfa-state";
+import { safePath } from "@/security/redirect";
+import { approvedFactorIds, getMfaState, removeStrayFactors } from "@/security/mfa-state";
 import { CodeForm, EnrolPanel, RecoveryForm } from "@/security/mfa-forms";
 import { signOut } from "../actions";
 
@@ -14,9 +15,13 @@ export const metadata = { title: "Two-step sign-in" };
 
 export default async function MfaPage({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
   const { next } = await searchParams;
-  const dest = next && next.startsWith("/") && !next.startsWith("//") && !next.includes("\\") ? next : "/admin";
+  const dest = safePath(next, "/admin");
   const { user, profile, aal } = await requireViewer(`/mfa?next=${encodeURIComponent(dest)}`);
   const state = await getMfaState();
+  if (staffMfaRequired(profile.role) && state.stray) {
+    await removeStrayFactors(user.id);
+    redirect("/login?error=security");
+  }
   if (!staffMfaRequired(profile.role) || (aal === "aal2" && state.approved)) redirect(profile.role === "student" ? "/app" : dest);
 
   const factorId = state.approved ? (await approvedFactorIds(user.id))[0] : undefined;

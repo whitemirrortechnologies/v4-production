@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import type { Profile, Role } from "@/lib/types";
 import { staffMfaRequired } from "@/security/mfa";
-import { getMfaState } from "@/security/mfa-state";
+import { getMfaState, removeStrayFactors } from "@/security/mfa-state";
 
 /**
  * Current user + profile (null when signed out). Cached per request.
@@ -36,7 +36,14 @@ export async function requireRole(roles: Role[], next: string) {
   // Faculty and admin must also pass the authenticator step (two-step sign-in).
   // The authenticator must also have been set up through an invite (see security/README.md): a factor that
   // someone enrolled on their own through the Auth API never counts.
-  if (staffMfaRequired(v.profile.role) && (v.aal !== "aal2" || !(await getMfaState()).approved)) redirect(`/mfa?next=${encodeURIComponent(next)}`);
+  if (staffMfaRequired(v.profile.role)) {
+    const mfa = await getMfaState();
+    if (mfa.stray) {
+      await removeStrayFactors(v.user.id);
+      redirect("/login?error=security");
+    }
+    if (v.aal !== "aal2" || !mfa.approved) redirect(`/mfa?next=${encodeURIComponent(next)}`);
+  }
   return v;
 }
 export const requireStaff = (next = "/admin") => requireRole(["faculty", "admin"], next);

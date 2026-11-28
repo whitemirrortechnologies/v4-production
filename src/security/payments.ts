@@ -59,7 +59,7 @@ export async function createRazorpayOrder(amountPaise: number, receipt: string):
   }
 }
 
-export interface RazorpayPayment { id: string; order_id: string | null; status: string; amount: number; currency: string; captured?: boolean }
+export interface RazorpayPayment { id: string; order_id: string | null; status: string; amount: number; currency: string; captured?: boolean; amount_refunded?: number }
 
 const apiBase = () => process.env.RAZORPAY_API_BASE || "https://api.razorpay.com";
 const basicAuth = () => `Basic ${Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString("base64")}`;
@@ -94,5 +94,5 @@ export async function captureRazorpayPayment(paymentId: string, amountPaise: num
 export async function paymentIsSettled(paymentId: string, razorpayOrderId: string, amountPaise: number): Promise<boolean> {
   let pay = await fetchRazorpayPayment(paymentId);
   if (pay?.status === "authorized" && pay.order_id === razorpayOrderId && pay.amount === amountPaise) pay = await captureRazorpayPayment(paymentId, amountPaise);
-  return Boolean(pay && pay.status === "captured" && pay.order_id === razorpayOrderId && pay.currency === "INR" && pay.amount === amountPaise);
+  return Boolean(pay && pay.status === "captured" && pay.order_id === razorpayOrderId && pay.currency === "INR" && pay.amount === amountPaise && !(pay.amount_refunded && pay.amount_refunded > 0));
 }

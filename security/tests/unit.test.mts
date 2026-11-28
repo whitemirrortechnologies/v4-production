@@ -7,6 +7,7 @@ import { ALPHABET, newCode, normalizeRecoveryCode } from "../../src/security/rec
 import { passwordProblem } from "../../src/security/password.ts";
 import { buildCsp, newNonce } from "../../src/security/csp.ts";
 import { sameOrigin } from "../../src/security/origin.ts";
+import { safePath } from "../../src/security/redirect.ts";
 
 const bytes = (...n: number[]) => Uint8Array.from([...n, ...new Array(32).fill(0)]).slice(0, 32);
 const text = (s: string) => Uint8Array.from([...Buffer.from(s.padEnd(32, " "))]);
@@ -114,4 +115,16 @@ test("Razorpay signatures", async () => {
   assert.equal(demoPaymentsAllowed(), false);
   process.env.V4_ALLOW_DEMO_PAYMENTS = "1";
   assert.equal(demoPaymentsAllowed(), true);
+});
+
+test("safePath: only same-site paths", () => {
+  assert.equal(safePath("/app/courses?x=1#top", "/fallback"), "/app/courses?x=1#top");
+  assert.equal(safePath("/", "/fallback"), "/");
+  for (const bad of ["//evil.com", "/\\evil.com", "/\t/evil.com", "/\n/evil.com", "/\r//evil.com", "/ok\\..\\evil", "https://evil.com", "evil.com", "javascript:alert(1)", "", null, undefined, 42, "/\u0000x", "/a\u007fb"]) {
+    assert.equal(safePath(bad, "/fallback"), "/fallback", `rejects ${JSON.stringify(bad)}`);
+  }
+  // whatever passes must resolve to the same site
+  for (const ok of ["/app", "/admin/users?x=%2F%2Fevil.com", "/mfa?next=%2Fadmin"]) {
+    assert.equal(new URL(safePath(ok, "/"), "https://v4.example.com").origin, "https://v4.example.com");
+  }
 });
