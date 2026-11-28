@@ -10,11 +10,12 @@ import { clientIp } from "./ip";
 /** Events that also page a human (webhook / email). */
 const CRITICAL_EVENTS = new Set([
   "mfa.rate_limited", "mfa.reset", "payment.bad_signature", "payment.webhook_rejected",
-  "payment.webhook_mismatch", "payment.demo_blocked", "role.changed",
+  "payment.webhook_mismatch", "payment.demo_blocked", "role.changed", "payment.dispute", "payment.partial_refund",
+  "payment.webhook_failed", "mfa.recovery_used", "mfa.unapproved_factor", "csp.violation_burst",
 ]);
 
 export async function logEvent(type: string, o: { userId?: string | null; email?: string; detail?: string } = {}): Promise<void> {
-  if (CRITICAL_EVENTS.has(type)) alert(type, `${type}${o.detail ? ` (${o.detail})` : ""}`);
+  if (CRITICAL_EVENTS.has(type)) await alert(type, `${type}${o.detail ? ` (${o.detail})` : ""}`);
   try {
     const ip = await clientIp().catch(() => null);
     const { error } = await createServiceClient().from("security_events").insert({

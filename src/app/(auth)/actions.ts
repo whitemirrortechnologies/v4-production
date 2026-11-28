@@ -64,8 +64,8 @@ export async function signUp(_: AuthState, form: FormData): Promise<AuthState> {
   if (problem) return { error: problem };
 
   // 3 sign-ups per email and 10 per network address, per hour.
-  const okEmail = await rateLimit({ scope: "signup:email", subject: parsed.data, limit: 3, windowSec: 3600 });
-  const okIp = await ipRateLimit("signup:ip", 10, 3600);
+  const okEmail = await rateLimit({ scope: "signup:email", subject: parsed.data, limit: 3, windowSec: 3600, failClosed: true });
+  const okIp = await ipRateLimit("signup:ip", 10, 3600, true);
   if (!okEmail || !okIp) {
     await logEvent("signup.rate_limited", { email: parsed.data });
     return { error: "Too many sign-ups. Please try again later." };
@@ -93,8 +93,8 @@ export async function requestReset(_: AuthState, form: FormData): Promise<AuthSt
   const parsed = email.safeParse(form.get("email"));
   if (!parsed.success) return { error: "Enter a valid email address" };
 
-  const okEmail = await rateLimit({ scope: "reset:email", subject: parsed.data, limit: 3, windowSec: 900 });
-  const okIp = await ipRateLimit("reset:ip", 10, 900);
+  const okEmail = await rateLimit({ scope: "reset:email", subject: parsed.data, limit: 3, windowSec: 900, failClosed: true });
+  const okIp = await ipRateLimit("reset:ip", 10, 900, true);
   if (!okEmail || !okIp) {
     await logEvent("reset.rate_limited", { email: parsed.data });
     return { error: "Too many reset requests. Please wait a few minutes and try again." };
@@ -111,7 +111,7 @@ export async function requestReset(_: AuthState, form: FormData): Promise<AuthSt
 export async function setNewPassword(_: AuthState, form: FormData): Promise<AuthState> {
   const pw = String(form.get("password") ?? "");
   if (pw !== String(form.get("confirm") ?? "")) return { error: "Passwords don't match" };
-  if (!(await ipRateLimit("setpw:ip", 20, 900))) return { error: TOO_MANY };
+  if (!(await ipRateLimit("setpw:ip", 20, 900, true))) return { error: TOO_MANY };
 
   const supabase = await createClient();
   const { data: who } = await supabase.auth.getUser();

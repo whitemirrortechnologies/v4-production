@@ -102,6 +102,11 @@ do $$ begin
   assert not public.is_admin(), 'password-only admin session is not admin';
   assert (select count(*) from public.security_events) = 0, 'and cannot read the security log';
 end $$;
+reset role;
+-- an approved, verified authenticator is what makes aal2 count (see security2.sql for the unapproved case)
+insert into auth.mfa_factors (id, user_id, status) values ('aaaaaaaa-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-00000000000a', 'verified');
+insert into public.mfa_approved_factors (factor_id, user_id) values ('aaaaaaaa-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-00000000000a');
+set role authenticated;
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}', false);
 do $$ begin
   assert public.is_admin(), 'aal2 admin session is admin';
@@ -112,5 +117,6 @@ select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000
 do $$ begin assert not public.is_staff(), 'student is not staff either way'; end $$;
 reset role;
 update public.security_settings set require_staff_mfa = false;
+delete from public.mfa_approved_factors; delete from auth.mfa_factors;
 
 \echo ALL SECURITY CHECKS PASSED

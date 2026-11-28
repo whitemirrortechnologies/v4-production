@@ -12,7 +12,10 @@ run supabase/tests/supabase_shim.sql
 run supabase/migrations/20261111000000_init.sql 2>&1 | grep -v "pg_cron not set up" || true
 run supabase/migrations/20261128000000_security.sql
 run supabase/migrations/20261128000000_security.sql   # security migration must be re-runnable
+run supabase/migrations/20261129000000_security_hardening_2.sql
+run supabase/migrations/20261129000000_security_hardening_2.sql   # re-runnable
 run supabase/seed.sql
 run supabase/seed.sql   # seed must be re-runnable
 run supabase/tests/e2e.sql 2>&1 | grep -E "NOTICE|ERROR|PASSED|DETAIL|CONTEXT"
 run supabase/tests/security.sql 2>&1 | grep -E "NOTICE|ERROR|PASSED|DETAIL|CONTEXT"
+run supabase/tests/security2.sql 2>&1 | grep -E "NOTICE|ERROR|PASSED|DETAIL|CONTEXT"

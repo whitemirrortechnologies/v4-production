@@ -1,0 +1,41 @@
+name: Nightly backup
+
+# Exports every table, encrypts the file and keeps it as a private workflow artifact for 30 days.
+# Needs repository secrets: NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, BACKUP_PASSPHRASE (long random).
+# Restore drill: download the artifact, decrypt (command in security/README.md), then `npm run backup:verify -- <file>`.
+on:
+  schedule:
+    - cron: "40 20 * * *"   # 02:10 India time
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Export
+        run: |
+          test -n "$BACKUP_PASSPHRASE" || { echo "BACKUP_PASSPHRASE secret is not set"; exit 1; }
+          node security/scripts/backup.mjs
+      - name: Verify, then encrypt (the plain file never leaves this runner)
+        run: |
+          f=$(ls backups/v4-backup-*.json)
+          node security/scripts/verify-backup.mjs "$f"
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in "$f" -out "$f.enc" -pass env:BACKUP_PASSPHRASE
+          sha256sum "$f.enc" > "$f.enc.sha256"
+          rm -f "$f" "$f.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v4-backup
+          path: backups/*.enc*
+          retention-days: 30
+          if-no-files-found: error

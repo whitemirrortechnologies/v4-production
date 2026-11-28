@@ -6,6 +6,8 @@ import { createClient } from "@/lib/supabase/server";
 import { dbMessage, refresh } from "@/lib/action";
 import type { Result } from "@/lib/result";
 import { slugify } from "@/lib/format";
+import { verifyStoredFile } from "@/security/uploads";
+import { logEvent } from "@/security/events";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const E = (e: { code?: string; message: string }): Result => ({ error: dbMessage(e) });
@@ -256,7 +258,11 @@ export async function updateLecture(f: FormData): Promise<Result> {
 export async function recordVideo(input: {
   lectureId: string; courseId: string; path: string; size: number; durationSeconds: number;
 }): Promise<Result> {
-  await requireStaff();
+  const { user } = await requireStaff();
+  if (!(await verifyStoredFile("lecture-videos", input.path, "video"))) {
+    await logEvent("upload.rejected", { userId: user.id, detail: `video ${input.path}`.slice(0, 280) });
+    return { error: "That file is not a valid MP4 or WebM video, so it was removed." };
+  }
   const supabase = await createClient();
   const { data: old } = await supabase.from("lectures").select("video_path").eq("id", input.lectureId).single();
   const { error } = await supabase.from("lectures").update({
@@ -285,7 +291,11 @@ export async function removeVideo(f: FormData): Promise<Result> {
 
 /** Called by the browser after a notes PDF was uploaded directly to Storage. */
 export async function recordNotes(input: { lectureId: string; courseId: string; path: string }): Promise<Result> {
-  await requireStaff();
+  const { user } = await requireStaff();
+  if (!(await verifyStoredFile("lecture-notes", input.path, "pdf"))) {
+    await logEvent("upload.rejected", { userId: user.id, detail: `notes ${input.path}`.slice(0, 280) });
+    return { error: "That file is not a valid PDF, so it was removed." };
+  }
   const supabase = await createClient();
   const { data: old } = await supabase.from("lectures").select("notes_path").eq("id", input.lectureId).single();
   const { error } = await supabase.from("lectures").update({ notes_path: input.path }).eq("id", input.lectureId);
@@ -309,7 +319,11 @@ export async function removeNotes(f: FormData): Promise<Result> {
 
 /** Called by the browser after a course thumbnail was uploaded directly to Storage. */
 export async function recordThumbnail(input: { courseId: string; path: string }): Promise<Result> {
-  await requireStaff();
+  const { user } = await requireStaff();
+  if (!(await verifyStoredFile("thumbnails", input.path, "image"))) {
+    await logEvent("upload.rejected", { userId: user.id, detail: `thumbnail ${input.path}`.slice(0, 280) });
+    return { error: "That file is not a valid PNG, JPEG or WebP image, so it was removed." };
+  }
   const supabase = await createClient();
   const { data: old } = await supabase.from("courses").select("thumbnail_path").eq("id", input.courseId).single();
   const { error } = await supabase.from("courses").update({ thumbnail_path: input.path }).eq("id", input.courseId);

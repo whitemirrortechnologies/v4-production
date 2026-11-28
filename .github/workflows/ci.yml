@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: Typecheck, build, security headers
+    runs-on: ubuntu-latest
+    env:
+      # Dummy values: the build and header checks never talk to a real Supabase project.
+      NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:9
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-anon-key
+      SUPABASE_SERVICE_ROLE_KEY: ci-service-key-not-real
+      NEXT_PUBLIC_SITE_URL: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run test:unit
+      - run: node --check security/scripts/security-check.mjs && node --check security/scripts/backup.mjs && node --check security/scripts/verify-backup.mjs && node --check security/scripts/reconcile-payments.mjs
+      - run: npm run build
+      - name: Security checks against the built site
+        run: |
+          npm start &
+          for i in $(seq 1 30); do curl -sf http://localhost:3000/login >/dev/null && break; sleep 1; done
+          npm run security:check
+
+  database:
+    name: Database migrations and security tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: postgres }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash supabase/tests/run.sh | tee /tmp/db-test.log
+      - name: All three test suites must have passed
+        run: |
+          grep -q "ALL E2E CHECKS PASSED" /tmp/db-test.log
+          grep -q "ALL SECURITY CHECKS PASSED" /tmp/db-test.log
+          grep -q "ALL SECURITY PART 2 CHECKS PASSED" /tmp/db-test.log
+      - name: Migrations must be re-runnable (second pass)
+        run: |
+          for f in supabase/migrations/20261128000000_security.sql supabase/migrations/20261129000000_security_hardening_2.sql; do psql -v ON_ERROR_STOP=1 -q -d v4test -f "$f" >/dev/null; done
+
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --ignore-scripts
+      - run: npm audit --omit=dev --audit-level=high
+
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: trufflesecurity/trufflehog@main
+        with:
+          extra_args: --only-verified

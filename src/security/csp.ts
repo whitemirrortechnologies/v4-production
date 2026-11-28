@@ -31,6 +31,7 @@ export function buildCsp(nonce: string): string {
     "base-uri 'self'",
     "form-action 'self'",
     "frame-ancestors 'none'",
+    "report-uri /api/csp-report",
     // Not in development: it would upgrade http://localhost assets to https.
     ...(isDev ? [] : ["upgrade-insecure-requests"]),
   ].join("; ");

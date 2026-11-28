@@ -1,5 +1,6 @@
 "use server";
 
+import { redirect } from "next/navigation";
 import { requireViewer } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { refresh } from "@/lib/action";
@@ -36,4 +37,13 @@ export async function changePassword(f: FormData): Promise<Result> {
   await supabase.auth.signOut({ scope: "others" });
   await logEvent("password.changed", { userId: user.id, email: user.email ?? undefined });
   return { ok: "Password changed" };
+}
+
+/** Ends every session of this account on every device, this one included (use after losing a device or a suspected breach). */
+export async function signOutEverywhere() {
+  const { user } = await requireViewer("/app/settings");
+  const supabase = await createClient();
+  await supabase.auth.signOut({ scope: "global" });
+  await logEvent("session.signout_everywhere", { userId: user.id, email: user.email ?? undefined });
+  redirect("/login");
 }

@@ -4,7 +4,8 @@ import { Card, Input, Label, PageHeader, Select } from "@/components/ui";
 import { ActionForm, Submit } from "@/components/forms";
 import { getExams } from "@/lib/catalog";
 import { createClient } from "@/lib/supabase/server";
-import { changePassword, updateProfile } from "./actions";
+import Link from "next/link";
+import { changePassword, signOutEverywhere, updateProfile } from "./actions";
 
 export const metadata = { title: "Settings" };
 
@@ -39,6 +40,12 @@ export default async function Settings() {
               <label className="block"><Label>Confirm</Label><Input name="confirm" type="password" autoComplete="new-password" minLength={12} required /></label>
               <div><Submit variant="outline">Update password</Submit></div>
             </ActionForm>
+          </Card>
+          <Card className="p-6">
+            <h2 className="mb-2 font-display text-lg font-bold tracking-tight">Sessions</h2>
+            <p className="mb-4 text-sm text-ink-3">Lost a device or think someone else used your account? Sign out everywhere, then change your password.</p>
+            <ActionForm action={signOutEverywhere}><Submit variant="outline">Sign out of all devices</Submit></ActionForm>
+            {profile.role !== "student" && <p className="mt-4 text-sm"><Link href="/mfa/recovery" className="font-medium text-violet-600 underline">Two-step sign-in recovery codes</Link></p>}
           </Card>
           <Card className="p-6">
             <h2 className="mb-4 font-display text-lg font-bold tracking-tight">Purchases</h2>

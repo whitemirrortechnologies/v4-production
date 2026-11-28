@@ -5,7 +5,7 @@ import { requireViewer } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { refresh } from "@/lib/action";
-import { createRazorpayOrder, demoPaymentsAllowed, razorpayConfigured, verifyCheckoutSignature } from "@/security/payments";
+import { createRazorpayOrder, demoPaymentsAllowed, paymentIsSettled, razorpayConfigured, verifyCheckoutSignature } from "@/security/payments";
 import { auditAction, logEvent } from "@/security/events";
 import { rateLimit } from "@/security/rate-limit";
 
@@ -58,19 +58,24 @@ export async function confirmRazorpayPayment(
   orderId: string, razorpayOrderId: string, paymentId: string, signature: string,
 ): Promise<{ ok: true } | { error: string }> {
   const { user } = await requireViewer(`/checkout/pay/${orderId}`);
-  if (!(await rateLimit({ scope: "pay-confirm", subject: user.id, limit: 20, windowSec: 600 }))) return { error: "Too many attempts. Please wait a few minutes." };
+  if (!(await rateLimit({ scope: "pay-confirm", subject: user.id, limit: 20, windowSec: 600, failClosed: true }))) return { error: "Too many attempts. Please wait a few minutes." };
 
   const supabase = await createClient();
   // RLS: users can only see their own orders, so finding it also proves ownership.
-  const { data: order } = await supabase.from("orders").select("id,user_id,status,provider,provider_order_id").eq("id", orderId).maybeSingle();
+  const { data: order } = await supabase.from("orders").select("id,user_id,status,provider,provider_order_id,amount_paise").eq("id", orderId).maybeSingle();
   if (!order || order.user_id !== user.id || order.provider !== "razorpay") return { error: "Order not found." };
   if (order.status === "paid") return { ok: true };
-  if (order.status !== "pending") return { error: "This order can no longer be paid. Start again from the course page." };
+  if (order.status !== "pending" && order.status !== "failed") return { error: "This order can no longer be paid. Start again from the course page." };
   if (!order.provider_order_id || order.provider_order_id !== razorpayOrderId) return { error: "Payment does not match this order." };
 
   if (!verifyCheckoutSignature(razorpayOrderId, paymentId, signature)) {
     await logEvent("payment.bad_signature", { userId: user.id, email: user.email ?? undefined, detail: order.id });
     return { error: "Payment could not be verified. If you were charged, contact support with your payment id." };
+  }
+  // Ask Razorpay itself: captured, INR, this gateway order, exactly the amount we computed.
+  if (!(await paymentIsSettled(paymentId, razorpayOrderId, order.amount_paise))) {
+    await logEvent("payment.unsettled", { userId: user.id, email: user.email ?? undefined, detail: `${order.id} ${paymentId}`.slice(0, 280) });
+    return { error: "We could not confirm this payment with the bank yet. If you were charged it will complete automatically within a few minutes." };
   }
   const { error } = await createServiceClient().rpc("mark_order_paid", { p_order: order.id, p_provider_payment_id: String(paymentId).slice(0, 64) });
   if (error) return { error: "We could not confirm your enrolment yet. If you were charged it will complete automatically within a few minutes." };

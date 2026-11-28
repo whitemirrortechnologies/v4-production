@@ -5,6 +5,7 @@ import { createServiceClient } from "@/lib/supabase/admin";
 import { dbMessage, refresh } from "@/lib/action";
 import type { Result } from "@/lib/result";
 import { auditAction, logEvent } from "@/security/events";
+import { clearUserFactors, openEnrolInvite } from "@/security/mfa-state";
 
 /**
  * Lost-phone recovery: an admin removes a staff member's authenticator so they can enrol a new one at next sign-in.
@@ -15,15 +16,27 @@ export async function resetUserMfa(f: FormData): Promise<Result> {
   const id = String(f.get("id") ?? "").trim();
   if (!/^[0-9a-f-]{36}$/i.test(id)) return { error: "Invalid user." };
   if (id === me.id) return { error: "Ask another admin to reset your two-step sign-in." };
-  const service = createServiceClient();
-  const { data, error } = await service.auth.admin.mfa.listFactors({ userId: id });
-  if (error) return { error: dbMessage(error) };
-  for (const factor of data?.factors ?? []) {
-    const r = await service.auth.admin.mfa.deleteFactor({ id: factor.id, userId: id });
-    if (r.error) return { error: dbMessage(r.error) };
-  }
+  const failed = await clearUserFactors(id);
+  if (failed) return { error: "Could not reset two-step sign-in. Please try again." };
+  await createServiceClient().from("mfa_recovery_codes").delete().eq("user_id", id);
+  await openEnrolInvite(id, 24, me.id, "admin reset");
   await auditAction(me.id, "user.mfa_reset", "profile", id);
   await logEvent("mfa.reset", { userId: id, detail: `by ${me.id}` });
   refresh("/admin/users");
-  return { ok: "Two-step sign-in reset. They will set it up again at next sign-in." };
+  return { ok: "Two-step sign-in reset. They have 24 hours to set it up again at next sign-in." };
+}
+
+/** Lets a faculty/admin account set up its first authenticator within the next 24 hours (the admin vouches for the person). */
+export async function allowMfaSetup(f: FormData): Promise<Result> {
+  const { user: me } = await requireAdmin("/admin/users");
+  const id = String(f.get("id") ?? "").trim();
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return { error: "Invalid user." };
+  if (id === me.id) return { error: "Ask another admin to open setup for you (or use the SQL steps in security/IMPLEMENTATION-PLAN.md)." };
+  const { data: profile } = await createServiceClient().from("profiles").select("role,is_blocked").eq("id", id).maybeSingle();
+  if (!profile || profile.is_blocked || !["faculty", "admin"].includes(profile.role)) return { error: "Only active faculty and admin accounts need two-step sign-in." };
+  await openEnrolInvite(id, 24, me.id, "admin allowed");
+  await auditAction(me.id, "user.mfa_setup_allowed", "profile", id);
+  await logEvent("mfa.setup_allowed", { userId: id, detail: `by ${me.id}` });
+  refresh("/admin/users");
+  return { ok: "They can set up an authenticator at their next sign-in (next 24 hours)." };
 }

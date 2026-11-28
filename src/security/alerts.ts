@@ -25,8 +25,8 @@ export async function sendEmail(to: string, subject: string, text: string): Prom
 
 const lastAlert = new Map<string, number>();
 
-/** At most one alert per kind per 5 minutes per server instance. Never throws. */
-export function alert(kind: string, text: string): void {
+/** At most one alert per kind per 5 minutes per server instance. Never throws. Awaited by callers so serverless runtimes do not cut it off. */
+export async function alert(kind: string, text: string): Promise<void> {
   const webhook = process.env.V4_ALERT_WEBHOOK_URL;
   const to = process.env.V4_ALERT_EMAIL;
   if (!webhook && !to) return;
@@ -34,11 +34,13 @@ export function alert(kind: string, text: string): void {
   if ((lastAlert.get(kind) ?? 0) > now - 5 * 60_000) return;
   lastAlert.set(kind, now);
   const message = `[V4 security] ${text}`;
+  const jobs: Promise<unknown>[] = [];
   if (webhook) {
-    void fetch(webhook, {
+    jobs.push(fetch(webhook, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text: message, content: message }), signal: AbortSignal.timeout(8000),
-    }).catch(() => {});
+    }));
   }
-  if (to && emailConfigured()) void sendEmail(to, `V4 security alert: ${kind}`, message).catch(() => {});
+  if (to && emailConfigured()) jobs.push(sendEmail(to, `V4 security alert: ${kind}`, message));
+  await Promise.allSettled(jobs);
 }

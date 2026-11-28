@@ -5,8 +5,8 @@ import { clientIp } from "./ip";
 
 // Shared (database-backed) rate limiting, so every server instance sees the same counters.
 // Keys are keyed hashes of `scope:subject`: raw emails and IPs are never stored.
-// If the limiter itself is unreachable it fails OPEN (and logs): a database blip must not lock
-// every student out. Supabase Auth still applies its own limits to sign-in and email sending.
+// If the limiter itself is unreachable it fails OPEN by default (and logs): a database blip must not lock
+// every student out. Limits on guessable secrets (authenticator and recovery codes, resets) set failClosed. Supabase Auth still applies its own limits to sign-in and email sending.
 
 export interface Limit {
   scope: string;
@@ -14,6 +14,8 @@ export interface Limit {
   subject: string;
   limit: number;
   windowSec: number;
+  /** Refuse (instead of allow) when the limiter itself is unreachable. Use for guessable secrets: codes, resets, payments. */
+  failClosed?: boolean;
 }
 
 const keyOf = (scope: string, subject: string) => keyedHash(`${scope}:${subject.toLowerCase()}`);
@@ -28,7 +30,7 @@ export async function rateLimit(l: Limit): Promise<boolean> {
     return data === true;
   } catch (e) {
     console.error(`[security] rate limiter unavailable (${l.scope}):`, (e as Error).message);
-    return true;
+    return !l.failClosed;
   }
 }
 
@@ -42,9 +44,9 @@ export async function clearRateLimit(scope: string, subject: string): Promise<vo
 }
 
 /** Per-IP limit. Quietly allows the request when the IP cannot be trusted (see clientIp). */
-export async function ipRateLimit(scope: string, limit: number, windowSec: number): Promise<boolean> {
+export async function ipRateLimit(scope: string, limit: number, windowSec: number, failClosed = false): Promise<boolean> {
   const ip = await clientIp();
-  return ip ? rateLimit({ scope, subject: ip, limit, windowSec }) : true;
+  return ip ? rateLimit({ scope, subject: ip, limit, windowSec, failClosed }) : true;
 }
 
 export const TOO_MANY = "Too many attempts. Please wait a few minutes and try again.";

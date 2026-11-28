@@ -48,7 +48,7 @@ export async function createRazorpayOrder(amountPaise: number, receipt: string):
     const res = await fetch(`${process.env.RAZORPAY_API_BASE || "https://api.razorpay.com"}/v1/orders`, {
       method: "POST",
       headers: { Authorization: `Basic ${auth}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ amount: amountPaise, currency: "INR", receipt: receipt.slice(0, 40) }),
+      body: JSON.stringify({ amount: amountPaise, currency: "INR", receipt: receipt.slice(0, 40), payment_capture: 1 }),
       signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) return null;
@@ -57,4 +57,42 @@ export async function createRazorpayOrder(amountPaise: number, receipt: string):
   } catch {
     return null;
   }
+}
+
+export interface RazorpayPayment { id: string; order_id: string | null; status: string; amount: number; currency: string; captured?: boolean }
+
+const apiBase = () => process.env.RAZORPAY_API_BASE || "https://api.razorpay.com";
+const basicAuth = () => `Basic ${Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString("base64")}`;
+
+/** Asks Razorpay itself about a payment (server to server), so we never rely on browser-supplied facts alone. */
+export async function fetchRazorpayPayment(paymentId: string): Promise<RazorpayPayment | null> {
+  if (!/^pay_[A-Za-z0-9]{6,40}$/.test(paymentId)) return null;
+  try {
+    const res = await fetch(`${apiBase()}/v1/payments/${paymentId}`, { headers: { Authorization: basicAuth() }, signal: AbortSignal.timeout(10_000) });
+    return res.ok ? ((await res.json()) as RazorpayPayment) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** If auto-capture is off Razorpay leaves payments "authorized" (and refunds them after ~5 days); capture the exact order amount. */
+export async function captureRazorpayPayment(paymentId: string, amountPaise: number): Promise<RazorpayPayment | null> {
+  try {
+    const res = await fetch(`${apiBase()}/v1/payments/${paymentId}/capture`, {
+      method: "POST",
+      headers: { Authorization: basicAuth(), "Content-Type": "application/json" },
+      body: JSON.stringify({ amount: amountPaise, currency: "INR" }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    return res.ok ? ((await res.json()) as RazorpayPayment) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** True only when Razorpay says this payment is captured, in INR, for exactly this order and amount. */
+export async function paymentIsSettled(paymentId: string, razorpayOrderId: string, amountPaise: number): Promise<boolean> {
+  let pay = await fetchRazorpayPayment(paymentId);
+  if (pay?.status === "authorized" && pay.order_id === razorpayOrderId && pay.amount === amountPaise) pay = await captureRazorpayPayment(paymentId, amountPaise);
+  return Boolean(pay && pay.status === "captured" && pay.order_id === razorpayOrderId && pay.currency === "INR" && pay.amount === amountPaise);
 }

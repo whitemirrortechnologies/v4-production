@@ -57,5 +57,23 @@ for (const p of ["/.env", "/.env.local", "/.git/config", "/package.json", "/supa
 
 check("Login page leaks no secrets", !/service_role|RAZORPAY_KEY_SECRET|SECURITY_HASH_SECRET|sb_secret_/.test(html));
 
+// ---- part 2 ----
+check("CSP reports violations to /api/csp-report", csp.includes("report-uri /api/csp-report"));
+const rep = await get("/api/csp-report", { method: "POST", headers: { "content-type": "application/csp-report" }, body: "not json at all" });
+check("CSP report endpoint accepts garbage quietly (204)", rep.status === 204, `status ${rep.status}`);
+const repGet = await get("/api/csp-report");
+check("CSP report endpoint is POST-only", repGet.status === 405, `status ${repGet.status}`);
+const hook3 = await get("/api/payments/razorpay", { method: "POST", body: '{"event":"payment.captured"}' });
+check("Payment webhook rejects a missing signature", hook3.status === 400, `status ${hook3.status}`);
+const hook4 = await get("/api/payments/razorpay", { method: "POST", headers: { "x-razorpay-signature": "00" }, body: "x".repeat(150_000) });
+check("Payment webhook rejects an oversized body", hook4.status === 400, `status ${hook4.status}`);
+const hook5 = await get("/api/payments/razorpay");
+check("Payment webhook is POST-only", hook5.status === 405, `status ${hook5.status}`);
+for (const p of ["/mfa", "/mfa/recovery", "/admin", "/admin/security", "/admin/users", "/app", "/app/settings", "/checkout/pay/00000000-0000-0000-0000-000000000000"]) {
+  const r = await get(p);
+  const to = r.headers.get("location") ?? "";
+  check(`${p} sends signed-out visitors to /login`, [301, 302, 303, 307, 308].includes(r.status) && to.includes("/login"), `status ${r.status} -> ${to}`);
+}
+
 console.log(failed ? `\n${failed} check(s) FAILED` : "\nAll security checks passed");
 process.exit(failed ? 1 : 0);

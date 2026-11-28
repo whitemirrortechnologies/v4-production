@@ -1,12 +1,14 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { requireViewer } from "@/lib/auth";
+import { requireRole, requireViewer } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/supabase/admin";
 import { cleanCode, TOTP_PATTERN } from "@/security/mfa";
-import { clearRateLimit, rateLimit } from "@/security/rate-limit";
-import { logEvent } from "@/security/events";
-import type { AuthState } from "../actions";
+import { approvedFactorIds, clearUserFactors, getMfaState, openEnrolInvite } from "@/security/mfa-state";
+import { consumeRecoveryCode, issueRecoveryCodes, normalizeRecoveryCode } from "@/security/recovery";
+import { clearRateLimit, ipRateLimit, rateLimit } from "@/security/rate-limit";
+import { auditAction, logEvent } from "@/security/events";
 
 const safeNext = (v: FormDataEntryValue | null) => {
   const n = typeof v === "string" ? v : "";
@@ -14,17 +16,33 @@ const safeNext = (v: FormDataEntryValue | null) => {
 };
 
 export type EnrolState = { error?: string; factorId?: string; qr?: string; secret?: string };
+export type MfaState = { error?: string; codes?: string[]; next?: string } | null;
 
-/** First-time setup: creates a TOTP factor and returns the QR code to scan. Nothing is trusted until a code is verified. */
+/**
+ * First-time setup. Allowed only while an admin (or a recovery code) has opened an enrolment window for this
+ * account: the browser can also talk to Supabase Auth directly, so a factor created outside this flow is never
+ * approved and never counts (see public.mfa_approved_factors).
+ */
 export async function startEnrol(): Promise<EnrolState> {
   const { user, aal } = await requireViewer("/mfa");
+  const state = await getMfaState();
+  if (!state.approved && !state.invited) return { error: "An administrator must allow two-step setup for your account first." };
+  if (!(await rateLimit({ scope: "mfa-enrol", subject: user.id, limit: 6, windowSec: 3600, failClosed: true }))) {
+    return { error: "Too many attempts. Please wait an hour and try again." };
+  }
   const supabase = await createClient();
   const { data: list } = await supabase.auth.mfa.listFactors();
-  // Adding a second authenticator while one already works needs a verified session first.
-  if ((list?.totp ?? []).length > 0 && aal !== "aal2") return { error: "Enter your current authenticator code first." };
-  // Remove abandoned, never-verified setups so they do not pile up.
-  for (const f of list?.all ?? []) {
-    if (f.factor_type === "totp" && f.status === "unverified") await supabase.auth.mfa.unenroll({ factorId: f.id });
+  if (state.approved) {
+    // Adding another authenticator while one already works needs a verified session first.
+    if (aal !== "aal2") return { error: "Enter your current authenticator code first." };
+    for (const f of list?.all ?? []) {
+      if (f.factor_type === "totp" && f.status === "unverified") await supabase.auth.mfa.unenroll({ factorId: f.id });
+    }
+  } else {
+    // Invited setup starts from a clean slate: anything that exists was not set up through an invite.
+    if ((list?.all ?? []).length > 0) await logEvent("mfa.unapproved_factor", { userId: user.id, detail: `${list?.all.length} removed before invited setup` });
+    const failed = await clearUserFactors(user.id);
+    if (failed) return { error: "Could not start setup. Please try again." };
   }
   const { data, error } = await supabase.auth.mfa.enroll({ factorType: "totp", issuer: "V4", friendlyName: `V4 ${Date.now().toString(36)}` });
   if (error || !data) return { error: "Could not start setup. Please try again." };
@@ -32,19 +50,30 @@ export async function startEnrol(): Promise<EnrolState> {
   return { factorId: data.id, qr: data.totp.qr_code, secret: data.totp.secret };
 }
 
-/** Verifies a 6-digit code for both enrolment ("enrol") and normal sign-in ("login"), then upgrades the session to aal2. */
-export async function verifyMfa(_: AuthState, form: FormData): Promise<AuthState> {
+/** Verifies a 6-digit code for enrolment ("enrol") or sign-in ("login"), upgrading the session to aal2. */
+export async function verifyMfa(_: MfaState, form: FormData): Promise<MfaState> {
   const { user } = await requireViewer("/mfa");
   const factorId = String(form.get("factor_id") ?? "");
   const mode = form.get("mode") === "enrol" ? "enrol" : "login";
   const code = cleanCode(form.get("code"));
+  const next = safeNext(form.get("next"));
 
-  // 10 guesses per 15 minutes per account (a 6-digit code has only a million combinations).
-  if (!(await rateLimit({ scope: "mfa", subject: user.id, limit: 10, windowSec: 900 }))) {
+  // 10 guesses per 15 minutes per account (a 6-digit code has only a million combinations); refuse if the limiter is down.
+  if (!(await rateLimit({ scope: "mfa", subject: user.id, limit: 10, windowSec: 900, failClosed: true })) || !(await ipRateLimit("mfa-ip", 60, 900))) {
     await logEvent("mfa.rate_limited", { userId: user.id });
     return { error: "Too many incorrect codes. Please wait 15 minutes and try again." };
   }
   if (!factorId || !TOTP_PATTERN.test(code)) return { error: "Enter the 6-digit code from your authenticator app." };
+
+  const state = await getMfaState();
+  if (mode === "login") {
+    if (!(await approvedFactorIds(user.id)).includes(factorId)) {
+      await logEvent("mfa.unapproved_factor", { userId: user.id, detail: "sign-in attempted with an unapproved factor" });
+      return { error: "This authenticator is not recognised. Ask an administrator to reset your two-step sign-in." };
+    }
+  } else if (!state.invited && !state.approved) {
+    return { error: "An administrator must allow two-step setup for your account first." };
+  }
 
   const supabase = await createClient();
   const { error } = await supabase.auth.mfa.challengeAndVerify({ factorId, code });
@@ -53,6 +82,64 @@ export async function verifyMfa(_: AuthState, form: FormData): Promise<AuthState
     return { error: "That code is not correct. Check the time on your phone and try again." };
   }
   await clearRateLimit("mfa", user.id);
-  await logEvent(mode === "enrol" ? "mfa.enrolled" : "mfa.success", { userId: user.id });
-  redirect(safeNext(form.get("next")));
+
+  if (mode === "enrol") {
+    const service = createServiceClient();
+    // The factor just proved itself inside an invited window: approve it, use up the invite, hand out recovery codes.
+    const approve = await service.from("mfa_approved_factors").upsert({ factor_id: factorId, user_id: user.id });
+    if (approve.error) {
+      await supabase.auth.mfa.unenroll({ factorId });
+      return { error: "Could not finish setup. Please try again." };
+    }
+    await service.from("mfa_enrol_invites").delete().eq("user_id", user.id);
+    let codes: string[];
+    try {
+      codes = await issueRecoveryCodes(user.id);
+    } catch {
+      codes = [];
+    }
+    await logEvent("mfa.enrolled", { userId: user.id });
+    return { codes, next };
+  }
+  await logEvent("mfa.success", { userId: user.id });
+  redirect(next);
+}
+
+/**
+ * Lost phone, but you kept your recovery codes: a valid one removes the old authenticator, signs out every other
+ * device and opens a one-hour window to set up a new one. Strictly rate-limited, logged and alerted.
+ */
+export async function redeemRecoveryCode(_: MfaState, form: FormData): Promise<MfaState> {
+  const { user } = await requireViewer("/mfa");
+  const next = safeNext(form.get("next"));
+  if (!(await rateLimit({ scope: "mfa-recovery", subject: user.id, limit: 5, windowSec: 900, failClosed: true })) || !(await ipRateLimit("mfa-recovery-ip", 20, 900))) {
+    await logEvent("mfa.rate_limited", { userId: user.id, detail: "recovery code" });
+    return { error: "Too many attempts. Please wait 15 minutes and try again." };
+  }
+  const code = normalizeRecoveryCode(form.get("code"));
+  if (!code || !(await consumeRecoveryCode(user.id, code))) {
+    await logEvent("mfa.recovery_failed", { userId: user.id });
+    return { error: "That recovery code is not valid or was already used." };
+  }
+  await logEvent("mfa.recovery_used", { userId: user.id });
+  await auditAction(user.id, "mfa.recovery_used", "profile", user.id);
+  const failed = await clearUserFactors(user.id);
+  if (failed) return { error: "Could not reset your authenticator. Ask an administrator to reset it." };
+  await openEnrolInvite(user.id, 1, null, "recovery code");
+  await (await createClient()).auth.signOut({ scope: "others" });
+  await clearRateLimit("mfa-recovery", user.id);
+  redirect(`/mfa?next=${encodeURIComponent(next)}`);
+}
+
+/** Replaces the unused recovery codes with a new set (needs a fully signed-in staff session). */
+export async function regenerateRecoveryCodes(): Promise<MfaState> {
+  const { user } = await requireRole(["faculty", "admin"], "/mfa/recovery");
+  if (!(await rateLimit({ scope: "mfa-codes", subject: user.id, limit: 5, windowSec: 3600, failClosed: true }))) return { error: "Too many attempts. Please wait an hour." };
+  try {
+    const codes = await issueRecoveryCodes(user.id);
+    await logEvent("mfa.recovery_regenerated", { userId: user.id });
+    return { codes, next: "/admin" };
+  } catch {
+    return { error: "Could not create recovery codes. Please try again." };
+  }
 }

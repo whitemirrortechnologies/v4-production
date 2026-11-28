@@ -8,6 +8,9 @@ create schema storage;
 create schema extensions;
 create table auth.users (id uuid primary key default gen_random_uuid(), email text,
   raw_user_meta_data jsonb default '{}', created_at timestamptz default now());
+create table auth.mfa_factors (id uuid primary key default gen_random_uuid(), user_id uuid not null,
+  factor_type text not null default 'totp', status text not null default 'unverified', friendly_name text,
+  created_at timestamptz default now());
 create function auth.uid() returns uuid language sql stable as $$
   select nullif(coalesce(current_setting('request.jwt.claim.sub', true),
     (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub')), '')::uuid $$;
