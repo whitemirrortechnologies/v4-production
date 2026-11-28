@@ -12,8 +12,8 @@ export function SimpleAuthForm({ action, kind }: { action: (s: AuthState, f: For
         <label className="block"><Label>Email</Label><Input name="email" type="email" autoComplete="email" required /></label>
       ) : (
         <>
-          <label className="block"><Label hint="6+ characters">New password</Label><Input name="password" type="password" autoComplete="new-password" minLength={6} required /></label>
-          <label className="block"><Label>Confirm password</Label><Input name="confirm" type="password" autoComplete="new-password" minLength={6} required /></label>
+          <label className="block"><Label hint="12+ characters">New password</Label><Input name="password" type="password" autoComplete="new-password" minLength={12} required /></label>
+          <label className="block"><Label>Confirm password</Label><Input name="confirm" type="password" autoComplete="new-password" minLength={12} required /></label>
         </>
       )}
       {state?.error && <Notice tone="error">{state.error}</Notice>}

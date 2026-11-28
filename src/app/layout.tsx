@@ -8,6 +8,7 @@ import { Toaster } from "@/components/toaster";
 import { Motion } from "@/components/motion";
 import { NavProgress } from "@/components/nav-progress";
 import { Suspense } from "react";
+import { connection } from "next/server";
 
 export async function generateMetadata(): Promise<Metadata> {
   let label = "";
@@ -26,7 +27,10 @@ export const viewport: Viewport = {
   themeColor: "#050505",
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  // The Content-Security-Policy nonce (src/proxy.ts) exists only per request, so every page must render
+  // on request rather than at build time. Cached catalog queries (src/lib/catalog.ts) keep this fast.
+  await connection();
   return (
     <html lang="en">
       <body>

@@ -17,8 +17,8 @@ export function AuthForm({
       )}
       <label className="block"><Label>Email</Label><Input name="email" type="email" autoComplete="email" inputMode="email" required /></label>
       <label className="block">
-        <Label hint={mode === "signup" ? "6+ characters" : undefined}>Password</Label>
-        <Input name="password" type="password" autoComplete={mode === "login" ? "current-password" : "new-password"} minLength={mode === "signup" ? 6 : undefined} required />
+        <Label hint={mode === "signup" ? "12+ characters" : undefined}>Password</Label>
+        <Input name="password" type="password" autoComplete={mode === "login" ? "current-password" : "new-password"} minLength={mode === "signup" ? 12 : undefined} required />
       </label>
       {mode === "login" && <p className="-mt-1 text-right text-sm"><Link href="/forgot-password" className="font-semibold text-violet-600 hover:underline">Forgot password?</Link></p>}
       {state?.error && <Notice tone="error">{state.error}</Notice>}

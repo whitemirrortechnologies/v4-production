@@ -12,6 +12,7 @@ const links = [
   { href: "/admin/tests", label: "Tests", icon: "tests" as const },
   { href: "/admin/users", label: "Students", icon: "users" as const, adminOnly: true },
   { href: "/admin/orders", label: "Orders", icon: "orders" as const, adminOnly: true },
+  { href: "/admin/security", label: "Security", icon: "security" as const, adminOnly: true },
   { href: "/admin/syllabus", label: "Topics (syllabus)", icon: "syllabus" as const, heading: "Setup" },
   { href: "/admin/exams", label: "Exams", icon: "exams" as const },
 ];

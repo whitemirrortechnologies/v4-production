@@ -3,6 +3,7 @@ import { cache } from "react";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import type { Profile, Role } from "@/lib/types";
+import { staffMfaRequired } from "@/security/mfa";
 
 /**
  * Current user + profile (null when signed out). Cached per request.
@@ -16,7 +17,9 @@ export const getViewer = cache(async () => {
   if (!claims?.sub) return null;
   const { data: profile } = await supabase.from("profiles").select("*").eq("id", claims.sub).maybeSingle<Profile>();
   if (!profile) return null;
-  return { user: { id: claims.sub, email: (claims.email as string | undefined) ?? profile.email ?? null }, profile };
+  // aal2 = this session passed the authenticator-app step; aal1 = password only.
+  const aal = (claims.aal as string | undefined) === "aal2" ? "aal2" : "aal1";
+  return { user: { id: claims.sub, email: (claims.email as string | undefined) ?? profile.email ?? null }, profile, aal };
 });
 
 export async function requireViewer(next = "/app") {
@@ -29,6 +32,8 @@ export async function requireViewer(next = "/app") {
 export async function requireRole(roles: Role[], next: string) {
   const v = await requireViewer(next);
   if (!roles.includes(v.profile.role)) redirect("/app");
+  // Faculty and admin must also pass the authenticator step (two-step sign-in).
+  if (staffMfaRequired(v.profile.role) && v.aal !== "aal2") redirect(`/mfa?next=${encodeURIComponent(next)}`);
   return v;
 }
 export const requireStaff = (next = "/admin") => requireRole(["faculty", "admin"], next);

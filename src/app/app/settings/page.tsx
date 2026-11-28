@@ -35,8 +35,8 @@ export default async function Settings() {
           <Card className="p-6">
             <h2 className="mb-5 font-display text-lg font-bold tracking-tight">Change password</h2>
             <ActionForm action={changePassword} resetOnSuccess className="grid gap-5 sm:grid-cols-2">
-              <label className="block"><Label hint="6+ characters">New password</Label><Input name="password" type="password" autoComplete="new-password" minLength={6} required /></label>
-              <label className="block"><Label>Confirm</Label><Input name="confirm" type="password" autoComplete="new-password" minLength={6} required /></label>
+              <label className="block"><Label hint="12+ characters">New password</Label><Input name="password" type="password" autoComplete="new-password" minLength={12} required /></label>
+              <label className="block"><Label>Confirm</Label><Input name="confirm" type="password" autoComplete="new-password" minLength={12} required /></label>
               <div><Submit variant="outline">Update password</Submit></div>
             </ActionForm>
           </Card>

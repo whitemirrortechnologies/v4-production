@@ -12,3 +12,6 @@ coverage/
 supabase/.temp/
 next-env.d.ts
 *.tsbuildinfo
+
+# Security: backups contain user data
+/backups/

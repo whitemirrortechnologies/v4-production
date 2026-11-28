@@ -4,6 +4,9 @@ import { requireViewer } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { refresh } from "@/lib/action";
 import type { Result } from "@/lib/result";
+import { passwordProblem } from "@/security/password";
+import { rateLimit, TOO_MANY } from "@/security/rate-limit";
+import { logEvent } from "@/security/events";
 
 export async function updateProfile(f: FormData): Promise<Result> {
   const { user } = await requireViewer("/app/settings");
@@ -20,11 +23,17 @@ export async function updateProfile(f: FormData): Promise<Result> {
 }
 
 export async function changePassword(f: FormData): Promise<Result> {
-  await requireViewer("/app/settings");
+  const { user, profile } = await requireViewer("/app/settings");
   const pw = String(f.get("password") ?? "");
-  if (pw.length < 6) return { error: "Password must be at least 6 characters" };
   if (pw !== String(f.get("confirm") ?? "")) return { error: "Passwords don't match" };
+  const problem = passwordProblem(pw, { email: user.email, name: profile.full_name });
+  if (problem) return { error: problem };
+  if (!(await rateLimit({ scope: "pwchange", subject: user.id, limit: 5, windowSec: 900 }))) return { error: TOO_MANY };
   const supabase = await createClient();
   const { error } = await supabase.auth.updateUser({ password: pw });
-  return error ? { error: error.message } : { ok: "Password changed" };
+  if (error) return { error: error.message };
+  // Other devices are signed out; this one stays signed in.
+  await supabase.auth.signOut({ scope: "others" });
+  await logEvent("password.changed", { userId: user.id, email: user.email ?? undefined });
+  return { ok: "Password changed" };
 }
