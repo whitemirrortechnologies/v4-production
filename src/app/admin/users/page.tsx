@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { Badge, Button, Card, Input, PageHeader, Select } from "@/components/ui";
 import { ActionForm, Submit } from "@/components/forms";
 import { updateUser } from "./actions";
+import { resetUserMfa } from "./security-actions";
 import type { Profile } from "@/lib/types";
 
 export const metadata = { title: "Users · Admin" };
@@ -39,6 +40,12 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
               <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="is_blocked" defaultChecked={u.is_blocked} className="size-4 accent-violet-600" />Suspended</label>
               <Submit size="sm" variant="secondary">Save</Submit>
             </ActionForm>
+            {u.role !== "student" && u.id !== me.id && (
+              <ActionForm action={resetUserMfa} confirm={`Reset two-step sign-in for ${u.email}? They will have to set up an authenticator app again at their next sign-in.`} confirmLabel="Reset" className="mt-3 border-t border-line pt-3">
+                <input type="hidden" name="id" value={u.id} />
+                <Submit size="sm" variant="outline">Reset two-step sign-in</Submit>
+              </ActionForm>
+            )}
           </Card>
         ))}
         {!users.length && <p className="text-ink-3">No users found.</p>}

@@ -16,6 +16,10 @@ for me to build**. Work top to bottom.
       Prefer SQL? Run `supabase/manual/delete-gate.sql` in the Supabase SQL Editor instead.
       To bring GATE or any other exam back later: **Admin → Exams → Add an exam**.
 
+> **Security:** follow [security/IMPLEMENTATION-PLAN.md](../security/IMPLEMENTATION-PLAN.md) (run the security
+> migration, set the new environment variables, enrol every admin in two-step sign-in, wire up Razorpay).
+> Demo checkout is now **off** until you run `update public.security_settings set demo_payments = true;`.
+
 ## A. Your to-do: right now, to test everything that's built
 
 - [ ] **1. Check the Supabase region.** Supabase → Project Settings → General → Region.

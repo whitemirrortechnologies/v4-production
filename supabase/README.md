@@ -9,15 +9,18 @@
    [`migrations/20261111000000_init.sql`](migrations/20261111000000_init.sql) → **Run**.
    This creates all tables, security rules, functions, views and storage buckets. It's meant to run
    **once** on an empty project.
-4. **New query** → paste [`seed.sql`](seed.sql) → **Run**. This adds the CAT exam and its
+4. **New query** → paste [`migrations/20261128000000_security.sql`](migrations/20261128000000_security.sql) → **Run**.
+   Security hardening (rate limits, security log, payment locks, optional staff two-step lock). Safe to re-run.
+   See [`../security/README.md`](../security/README.md).
+5. **New query** → paste [`seed.sql`](seed.sql) → **Run**. This adds the CAT exam and its
    full syllabus topics. It's safe to run again.
-5. Create your admin account:
+6. Create your admin account:
    **Authentication → Users → Add user** (email + password, tick "Auto confirm"), then in SQL Editor:
    ```sql
    update public.profiles set role = 'admin' where email = 'you@example.com';
    ```
    Do the same with `'faculty'` for faculty accounts.
-6. Check it worked:
+7. Check it worked:
    ```sql
    select code, (select count(*) from public.topics t join public.syllabus_sections s on s.id = t.section_id
                   where s.exam_id = e.id) as topics

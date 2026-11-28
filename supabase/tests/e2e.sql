@@ -13,6 +13,9 @@ begin
 end $$;
 grant execute on function public.t_as(uuid), public.t_expect_error(text,text) to anon, authenticated, service_role;
 
+-- The checkout checks below use the demo gateway, which the security migration keeps switched off by default.
+update public.security_settings set demo_payments = true;
+
 
 -- ---------- a throwaway exam for these checks (independent of the seed) ----------
 insert into public.exams (code, name) values ('TST', 'Test exam');
